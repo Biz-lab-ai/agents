@@ -4,6 +4,7 @@ namespace Packstub\Agents\Chat;
 
 use Illuminate\Support\Facades\Route;
 use Packstub\Agents\Http\Controllers\ChatController;
+use Packstub\Agents\Http\Controllers\DictationController;
 use Packstub\Agents\Http\Controllers\TurnController;
 use Packstub\Agents\Http\Controllers\TurnStreamController;
 
@@ -26,6 +27,8 @@ class ChatRoutes
         Route::get($prefix.'/chat/{conversation}/turn', TurnController::class)->name('packstub-agents.turn');
         Route::get($prefix.'/chat/{conversation}/stream', TurnStreamController::class)->name('packstub-agents.stream');
         Route::get($prefix.'/chat/{conversation}/export', [ChatController::class, 'export'])->name('packstub-agents.export');
+        Route::post($prefix.'/chat/dictation', DictationController::class)
+            ->middleware('throttle:packstub-agents-dictation')->name('packstub-agents.dictation');
     }
 
     /** The package's own pages for a plain app (chat.ui.page): the chat and the list of chats. */

@@ -2,6 +2,19 @@
 
 All notable changes to `packstub/agents` are documented here.
 
+## Unreleased
+
+Choose which actions each provider's model may take.
+
+- `agent_providers.tools` lists the actions a provider's model may take (`null`: every action the role allows, `[]`: none); each step of a turn, failover included, gets only the actions of the provider that runs it, and web and file search are untouched
+- A catalog provider whose row is gone may take no action
+- `AgentTokens::availableTools(true)` lists every action of the server whatever the role, for the operator's screen
+- An approval does not overrule the operator: an approved proposal runs only while the provider that proposed it may take that action, checked when the decision is applied; otherwise the model is told the action is switched off and the tool log records `not_permitted`
+- A history that calls an action the provider may no longer take is sent to that provider as text, up to the end of the last such exchange: each earlier call becomes a line `[Earlier action name(arguments)]` in its answer and each result a line in a message of the person; what follows goes as it came. Only what is sent changes: the stored conversation keeps every call
+- The providers screen (filament-agents) lets the operator choose which actions each provider's model may take: all, none, or the ticked ones
+- The duration of a turn and of a tool call is never below zero: the wall clock may step back, and an unsigned `duration_ms` refused the row
+- **Upgrading:** run `php artisan migrate` (adds `tools` to `agent_providers`)
+
 ## 1.15.0 — 2026-11-25
 
 Correct a proposed change before approving it.

@@ -17,6 +17,7 @@ use Laravel\Ai\Tools\McpServerTool;
 use Packstub\Agents\Ai\Middleware\AttachContext;
 use Packstub\Agents\Ai\Middleware\EnforceBudget;
 use Packstub\Agents\Ai\Middleware\GuardPrompt;
+use Packstub\Agents\Ai\Middleware\ProviderAllowedTools;
 use Packstub\Agents\Ai\Middleware\SupportedProviderTools;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Mcp\AgentTool;
@@ -160,7 +161,7 @@ abstract class Agent implements AgentContract, Conversational, HasMiddleware, Ha
     /**
      * The pipeline each model round-trip of a turn goes through before the provider is called: the budget check
      * first, so a refused turn costs nothing, then the prompt guard when it is on, then the app's own middleware
-     * (audit log, tenant checks…), then the provider tools are cut to what the step's provider runs and the
+     * (audit log, tenant checks…), then the actions are cut to those the step's provider may take, then the provider tools to what it runs and the
      * dynamic block is attached to the question, last so the app's middleware reads it as typed. Each entry is a
      * class with handle(PendingStep $step, Closure $next), an instance of one, or a closure of that shape
      * (laravel/ai 1.0 runs it on every step; $step->isFirstStep() tells the first).
@@ -173,6 +174,7 @@ abstract class Agent implements AgentContract, Conversational, HasMiddleware, Ha
             app(EnforceBudget::class),
             ...(GuardPrompt::enabled() ? [new GuardPrompt($this)] : []),
             ...Agents::middleware(),
+            new ProviderAllowedTools,
             ...($this->providerTools() !== [] ? [new SupportedProviderTools] : []),
             new AttachContext($this),
         ];

@@ -2,6 +2,8 @@
 
 namespace Packstub\Agents\Support;
 
+use Packstub\Agents\Models\AgentModel;
+
 /**
  * What a turn cost in money: the token usage priced with config `pricing`
  * (per million tokens, by model name; a key may be a prefix such as
@@ -20,6 +22,23 @@ class AgentPricing
     {
         if ($model === null || $model === '') {
             return null;
+        }
+
+        $row = AgentModel::where('model', $model)
+            ->where('enabled', true)
+            ->whereNotNull('price_input')
+            ->whereNotNull('price_output')
+            ->orderBy('sort')
+            ->orderBy('id')
+            ->first();
+
+        if ($row !== null) {
+            return [
+                'in' => (float) $row->price_input,
+                'out' => (float) $row->price_output,
+                'cache_read' => (float) $row->price_cache_read,
+                'cache_write' => (float) $row->price_cache_write,
+            ];
         }
 
         $prices = (array) config('packstub-agents.pricing.models', []);

@@ -233,7 +233,7 @@ it('stores the answer to a typed decision after the reply, and folds one made wi
     $paused = function (string $conversation) use ($user, $alpha) {
         return ConversationMessage::query()->create([
             'id' => (string) Str::uuid7(), 'conversation_id' => $conversation, 'participant_type' => $user->getMorphClass(), 'participant_id' => $user->id,
-            'agent' => WidgetAgent::class, 'role' => 'assistant', 'content' => 'Shall I?', 'attachments' => [], 'usage' => [], 'meta' => [],
+            'agent' => WidgetAgent::class, 'role' => 'assistant', 'content' => 'Shall I?', 'attachments' => [], 'usage' => [], 'meta' => ['provider' => 'anthropic'],
             'steps' => [['content' => 'Shall I?', 'reasoning' => '', 'replay_blocks' => [], 'provider_tool_calls' => [], 'tool_calls' => [
                 ['id' => 'c1', 'name' => 'rename-widget', 'arguments' => ['id' => $alpha->id, 'name' => 'Alpha II'], 'result_id' => null, 'approval_reason' => 'Rename?'],
             ]]],

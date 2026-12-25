@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Packstub\Agents\Chat\ChatHost;
 use Packstub\Agents\Chat\ChatView;
+use Packstub\Agents\Exceptions\AgentProviderFailure;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Models\AgentTurn;
 use Packstub\Agents\Support\AgentAttachments;
@@ -229,7 +230,7 @@ class ChatController
         try {
             $compressed = $chat->compress();
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
             $this->notify('danger', __('The chat could not be summarized'));
 
             return;
@@ -252,7 +253,7 @@ class ChatController
         try {
             $id = $view->chat->continueInNew();
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
             $this->notify('danger', __('The chat could not be summarized'));
 
             return [];

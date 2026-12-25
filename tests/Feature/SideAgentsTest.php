@@ -207,7 +207,7 @@ it('lets a safe question through, flags an off-topic one without refusing it unl
 
     // On the refuse list (as a map entry or in a plain list) it stops the turn, with its own message; the guard
     // runs on the provider and model it is given.
-    config(['packstub-agents.prompt_guard.refuse.off_topic' => true, 'packstub-agents.prompt_guard.provider' => 'openai', 'packstub-agents.prompt_guard.model' => 'gpt-guard']);
+    config(['packstub-agents.prompt_guard.refuse.off_topic' => true, 'ai.providers.openai.key' => 'sk-guard', 'packstub-agents.prompt_guard.provider' => 'openai', 'packstub-agents.prompt_guard.model' => 'gpt-guard']);
     expect(GuardPrompt::refuses())->toContain('off_topic');
     $ranOn = null;
     GuardAgent::fake(function (string $prompt, $attachments, $provider, string $model) use (&$ranOn) {
@@ -236,16 +236,16 @@ it('lets a provider error from the guard end the turn with that error when faili
         return 'Two widgets are live.';
     });
 
-    // Out of credits: the turn fails with the provider's own reason, as it would at the assistant's step.
+    // Out of credits: the turn fails as it would at the assistant's step; the provider's own text is never stored, it may hold a piece of the key.
     GuardAgent::fake(fn () => throw new InsufficientCreditsException('Your credit balance is too low.'));
     $turn = AgentChat::for($user)->send('How many widgets are live?');
     expect($turn->status)->toBe(AgentTurn::FAILED)
         ->and($turn->finish_reason)->toBe('failed')
-        ->and($turn->error)->toBe('Your credit balance is too low.')
+        ->and($turn->error)->toBe('InsufficientCreditsException')
         ->and($answered)->toBeFalse();
 
     GuardAgent::fake(fn () => throw new RateLimitedException('Rate limit reached.'));
-    expect(AgentChat::for($user)->send('How many widgets are live?')->error)->toBe('Rate limit reached.');
+    expect(AgentChat::for($user)->send('How many widgets are live?')->error)->toBe('RateLimitedException');
 
     // Anything else (a bug in the guard, a malformed call) still refuses with the friendly line.
     GuardAgent::fake(fn () => throw new RuntimeException('The guard broke.'));

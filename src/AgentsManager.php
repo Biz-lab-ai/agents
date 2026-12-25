@@ -53,8 +53,6 @@ class AgentsManager
 
     protected ?Closure $credentials = null;
 
-    protected ?Closure $limitsAuthorize = null;
-
     protected ?Closure $participantByEmail = null;
 
     protected ?Closure $redactor = null;
@@ -452,17 +450,6 @@ class AgentsManager
         }
 
         return $user instanceof Model && $user instanceof Authenticatable ? $user : null;
-    }
-
-    public function limitsAuthorizeUsing(Closure $callback): void
-    {
-        $this->limitsAuthorize = $callback;
-    }
-
-    /** May the current user edit the operator's AI limits? */
-    public function canManageLimits(): bool
-    {
-        return $this->limitsAuthorize ? (bool) ($this->limitsAuthorize)() : auth()->check();
     }
 
     public function agentAccess(?string $ability, Closure|string|null $group): void

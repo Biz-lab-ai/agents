@@ -24,6 +24,7 @@ use Laravel\Ai\Storage\DatabaseConversationStore;
 use Packstub\Agents\Ai\Side\ClassifierAgent;
 use Packstub\Agents\Ai\Side\SummaryAgent;
 use Packstub\Agents\Ai\Side\TitleAgent;
+use Packstub\Agents\Exceptions\AgentProviderFailure;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Models\AgentAnswerVersion;
 use Packstub\Agents\Models\AgentMessageFeedback;
@@ -190,21 +191,26 @@ class AgentConversationStore extends DatabaseConversationStore
 
     /**
      * The proposals still waiting for a decision: every call a paused answer of this person listed as pending
-     * and that has no result yet, keyed by call id with its name, arguments and provider call id.
+     * and that has no result yet, keyed by call id with its name, arguments, provider call id and the provider that
+     * proposed it (the paused answer's meta.provider; null when unknown).
      *
-     * @return array<string, array{name: string, arguments: array<string, mixed>, result_id: ?string}>
+     * @return array<string, array{name: string, arguments: array<string, mixed>, result_id: ?string, provider: ?string}>
      */
     public function pendingCalls(string $conversationId, object $participant): array
     {
         $pending = [];
 
         foreach ($this->pausedRows($conversationId, $participant) as $row) {
+            $meta = is_string($row->meta ?? null) ? json_decode($row->meta, true) : null;
+            $provider = is_array($meta) && is_string($meta['provider'] ?? null) ? $meta['provider'] : null;
+
             foreach (self::callsOf($row) as $call) {
                 if (isset($call['id']) && PendingApproval::isPending($call)) {
                     $pending[$call['id']] = [
                         'name' => (string) ($call['name'] ?? ''),
                         'arguments' => (array) ($call['arguments'] ?? []),
                         'result_id' => $call['result_id'] ?? null,
+                        'provider' => $provider,
                     ];
                 }
             }
@@ -927,7 +933,7 @@ class AgentConversationStore extends DatabaseConversationStore
         try {
             return $this->writeSummary($conversationId, $summary, $dropped, $this->summarizer);
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
 
             return null;
         }
@@ -1107,7 +1113,7 @@ class AgentConversationStore extends DatabaseConversationStore
                 'resolved' => (bool) $verdict['resolved'],
             ]);
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
 
             return null;
         }

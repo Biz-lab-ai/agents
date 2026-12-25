@@ -6,6 +6,7 @@ use Closure;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Packstub\Agents\Contracts\DecisionClassifier;
+use Packstub\Agents\Exceptions\AgentProviderFailure;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Support\Decisions\AgentDecisionClassifier;
 use Packstub\Agents\Support\Decisions\JevDecisionClassifier;
@@ -210,7 +211,7 @@ class TypedDecisions
             $proposals = $build();
             $decided = $callback($text, $proposals);
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
 
             return null;
         }
@@ -243,7 +244,7 @@ class TypedDecisions
             $classifier = app(DecisionClassifier::class);
             $reading = $classifier->classify(Str::limit($text, 1000), $proposals, $model);
         } catch (Throwable $e) {
-            report($e);
+            report(AgentProviderFailure::from($e));
 
             return null;
         }

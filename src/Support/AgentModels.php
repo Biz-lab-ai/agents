@@ -2,12 +2,18 @@
 
 namespace Packstub\Agents\Support;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
+use Laravel\Ai\Ai;
 use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use Packstub\Agents\Ai\WorkspaceCredentials;
+use Packstub\Agents\Exceptions\TurnRefused;
 use Packstub\Agents\Facades\Agents;
+use Packstub\Agents\Http\Controllers\DictationController;
 use Packstub\Agents\Models\AgentLimit;
+use Packstub\Agents\Models\AgentModel;
+use Packstub\Agents\Models\AgentProvider;
 
 /**
  * Which provider and model a turn runs on.
@@ -39,6 +45,11 @@ class AgentModels
             return false;
         }
 
+        if (self::catalogSet()) {
+            // Many entries share one provider: check each provider once, stopping at the first allowed one.
+            return self::allowed()->with('provider')->get()->pluck('provider')->unique('id')->contains(fn (?AgentProvider $provider) => $provider?->allows('chat') && ProviderPolicy::refusalForRow($provider) === null);
+        }
+
         if (config('packstub-agents.enabled') !== null) {
             return filter_var(config('packstub-agents.enabled'), FILTER_VALIDATE_BOOL);
         }
@@ -65,7 +76,7 @@ class AgentModels
             return $own ? __(':name is switched off for your account.', $name) : __(':name is switched off for this workspace.', $name);
         }
 
-        if (config('packstub-agents.enabled') !== null) {
+        if (! self::catalogSet() && config('packstub-agents.enabled') !== null) {
             return __(':name is switched off.', $name);
         }
 
@@ -191,6 +202,24 @@ class AgentModels
     {
         $catalog = self::catalog();
         $key ??= self::current();
+
+        if ($rows = self::operatorRows($key)) {
+            $refusals = [];
+
+            foreach ($rows as $row) {
+                $refusals[$row->provider_id] ??= ProviderPolicy::refusalForRow($row->provider);
+            }
+
+            $allowed = array_values(array_filter($rows, fn (AgentModel $row) => $refusals[$row->provider_id] === null));
+
+            return $allowed !== [] ? self::buildOperatorChain($allowed) : throw new TurnRefused((string) $refusals[$rows[0]->provider_id]);
+        }
+
+        // A set catalog never falls back to config or the SDK's default model.
+        if (self::catalogSet()) {
+            throw new TurnRefused(__('No model is available for this choice. Pick another model.'));
+        }
+
         $entry = $catalog[$key] ?? reset($catalog) ?: ['provider' => self::provider(), 'model' => null, 'effort' => null];
         $provider = $entry['provider'];
 
@@ -198,12 +227,143 @@ class AgentModels
 
         $model = $entry['model'] ?: self::defaultModel($provider, $key);
 
-        $providers = [$provider => $model];
+        $providers = [(self::workspaceProvider($provider) ?? $provider) => $model];
         foreach (self::failover($key) as $fallback) {
             $providers[$fallback] = self::modelFor($fallback, $key);
         }
 
-        return ['provider' => $provider, 'model' => $model, 'effort' => $entry['effort'] ?? null, 'providers' => $providers];
+        $kept = [];
+        $first = null;
+
+        foreach ($providers as $name => $providerModel) {
+            $refusal = ProviderPolicy::refusal(app(AiManager::class)->textProvider($name));
+            $first ??= $refusal;
+
+            if ($refusal === null) {
+                $kept[$name] = $providerModel;
+            }
+        }
+
+        if ($kept === []) {
+            throw new TurnRefused((string) $first);
+        }
+
+        return ['provider' => array_key_first($kept), 'model' => reset($kept), 'effort' => $entry['effort'] ?? null, 'providers' => $kept];
+    }
+
+    /** The catalog is set once the operator has made a provider: from then on config gives no model. */
+    protected static function catalogSet(): bool
+    {
+        return AgentProvider::query()->where(function (Builder $query): void {
+            $query->whereNotNull('key')->orWhereIn('driver', AgentProvider::KEYLESS);
+        })->exists() || AgentModel::query()->exists();
+    }
+
+    /**
+     * The voice chain dictation runs on: enabled priced speech-to-text steps on ready providers allowed to dictate, in operator order,
+     * one provider once, at most MAX_STEPS. Each provider is built under 'agents-p<provider_id>'.
+     *
+     * @return array{providers: array<string, string>, rows: array<string, AgentModel>} both keyed by provider name; providers map to the model
+     */
+    public static function speechToTextChain(): array
+    {
+        $chain = ['providers' => [], 'rows' => []];
+
+        $rows = AgentModel::query()
+            ->where('kind', 'stt')
+            ->where('enabled', true)
+            ->whereNotNull('price_per_minute')
+            ->whereHas('provider', fn ($q) => $q->ready())
+            ->with('provider')
+            ->orderBy('sort')
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (AgentModel $row) => $row->provider?->allows('dictation') && ProviderPolicy::refusalForRow($row->provider) === null)
+            ->unique('provider_id')
+            ->take(DictationController::MAX_STEPS);
+
+        foreach ($rows as $row) {
+            if (($provider = $row->provider) === null) {
+                continue;
+            }
+
+            $name = 'agents-p'.$row->provider_id;
+
+            Ai::build($provider->sdkConfig(['name' => $name, 'models' => ['transcription' => ['default' => $row->model]]]));
+
+            $chain['providers'][$name] = $row->model;
+            $chain['rows'][$name] = $row;
+        }
+
+        return $chain;
+    }
+
+    /**
+     * Allowed models: enabled text models with both prices on configured providers.
+     *
+     * @return Builder<AgentModel>
+     */
+    protected static function allowed(): Builder
+    {
+        return AgentModel::query()
+            ->where('kind', 'text')
+            ->where('enabled', true)
+            ->whereNotNull('price_input')
+            ->whereNotNull('price_output')
+            ->whereHas('provider', fn ($q) => $q->configured());
+    }
+
+    /**
+     * The operator's catalog rows of a picker key in run order: allowed models.
+     *
+     * @return array<int, AgentModel>
+     */
+    protected static function operatorRows(string $key): array
+    {
+        return self::allowed()
+            ->with('provider')
+            ->where('picker', $key)
+            ->orderBy('sort')
+            ->orderBy('id')
+            ->get()
+            // A missing url is left to resolve(), which says "Endpoint is not set" instead of "no model".
+            ->filter(fn (AgentModel $row) => (bool) $row->provider?->allows('chat'))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Build every provider of the turn from the catalog under its steady name; config is not written.
+     *
+     * @param  array<int, AgentModel>  $rows
+     * @return array{provider: string, model: string, effort: ?string, providers: array<string, string>}
+     */
+    protected static function buildOperatorChain(array $rows): array
+    {
+        $providers = [];
+
+        foreach ($rows as $row) {
+            $name = 'agents-p'.$row->provider_id;
+
+            if (isset($providers[$name]) || ! $row->provider) {
+                continue;
+            }
+
+            $cheapest = self::allowed()
+                ->where('provider_id', $row->provider_id)
+                ->orderBy('price_input')
+                ->orderBy('sort')
+                ->orderBy('id')
+                ->value('model');
+
+            Ai::build($row->provider->sdkConfig(['name' => $name, 'models' => ['text' => ['default' => $row->model, 'smartest' => $row->model, 'cheapest' => $cheapest]]]));
+
+            $providers[$name] = $row->model;
+        }
+
+        $first = array_key_first($providers);
+
+        return ['provider' => (string) $first, 'model' => (string) reset($providers), 'effort' => $rows[0]->effort, 'providers' => $providers];
     }
 
     /**
@@ -333,18 +493,34 @@ class AgentModels
         return config("packstub-agents.platform_keys.{$provider}", config("ai.providers.{$provider}.key"));
     }
 
-    protected static function applyWorkspaceKey(string $provider): void
+    /** The workspace's own key runs on an on-demand provider of its own and never goes into config. */
+    protected static function workspaceProvider(string $provider): ?string
     {
         $own = self::credentials();
-        $ownProvider = $own?->apiKey ? $own->provider : null;
 
-        // Config outlives the request in a queue worker: every provider a workspace key replaced gets the platform
-        // key back (failover providers too), then the workspace's own key goes in for its provider.
+        if (! $own?->apiKey || $own->provider !== $provider) {
+            return null;
+        }
+
+        Ai::build(array_filter([
+            'name' => "{$provider}-workspace",
+            'driver' => config("ai.providers.{$provider}.driver") ?? $provider,
+            'key' => $own->apiKey,
+            'url' => config("ai.providers.{$provider}.url"),
+            'models' => config("ai.providers.{$provider}.models"),
+        ], fn ($value) => $value !== null));
+
+        return "{$provider}-workspace";
+    }
+
+    protected static function applyWorkspaceKey(string $provider): void
+    {
+        // Config outlives the request in a queue worker: every provider gets its platform key back (failover providers too).
         $providers = array_unique([$provider, ...array_keys((array) config('packstub-agents.platform_keys', []))]);
 
         foreach ($providers as $name) {
             $platform = self::platformKey($name);
-            $key = $name === $ownProvider ? $own->apiKey : $platform;
+            $key = $platform;
 
             if (config("ai.providers.{$name}.key") !== $key) {
                 config([

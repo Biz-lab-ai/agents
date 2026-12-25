@@ -11,6 +11,7 @@ use Laravel\Ai\PendingStep;
 use Packstub\Agents\Ai\Agent;
 use Packstub\Agents\Ai\Side\GuardAgent;
 use Packstub\Agents\Events\PromptFlagged;
+use Packstub\Agents\Exceptions\AgentProviderFailure;
 use Packstub\Agents\Exceptions\TurnRefused;
 use Packstub\Agents\Facades\Agents;
 use Throwable;
@@ -53,6 +54,9 @@ class GuardPrompt
         try {
             $provider = Ai::textProvider(config('packstub-agents.prompt_guard.provider') ?: $step->provider);
             $verdict = GuardAgent::run(Str::limit($question, 4000), $provider, config('packstub-agents.prompt_guard.model') ?: null);
+        } catch (TurnRefused $refused) {
+            // The guard step is refused for the same reason as the assistant step: the person must read it, not "could not be checked".
+            throw $refused;
         } catch (Throwable $e) {
             if (! (bool) config('packstub-agents.prompt_guard.fail_open', true)) {
                 // The provider itself refused the call (no credits, rate limited, overloaded, unreachable): the turn
@@ -61,12 +65,12 @@ class GuardPrompt
                     throw $e;
                 }
 
-                report($e);
+                report(AgentProviderFailure::from($e));
 
                 throw new TurnRefused(__('The question could not be checked right now. Try again in a moment.'));
             }
 
-            report($e);
+            report(AgentProviderFailure::from($e));
 
             return $next($step);
         }

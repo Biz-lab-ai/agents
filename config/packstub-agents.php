@@ -32,6 +32,12 @@ return [
     // answer says which provider it came from. A workspace on its own key has no fallback.
     'failover' => array_values(array_filter(array_map('trim', explode(',', (string) env('AGENT_FAILOVER', ''))))),
 
+    // laravel/ai drivers the host registers itself (AiManager::extend).
+    'extra_drivers' => [],
+
+    // sha256 fingerprints (never the keys) of Google keys confirmed as paid (comma list in AGENT_GEMINI_PAID_KEYS).
+    'gemini_paid_keys' => array_values(array_filter(array_map('trim', explode(',', (string) env('AGENT_GEMINI_PAID_KEYS', ''))))),
+
     // null = enabled when a key exists for the provider in use (platform or workspace) or for the provider of any
     // picker entry below. AGENT_ENABLED=false hides the chat.
     'enabled' => env('AGENT_ENABLED'),
@@ -312,6 +318,14 @@ return [
         'user_tokens_per_day' => (int) env('AGENT_USER_TOKENS_PER_DAY', 100000),      // per user, inside a workspace
         'user_tokens_per_month' => (int) env('AGENT_USER_TOKENS_PER_MONTH', 1500000), // per user, inside a workspace
         'prompt_max_chars' => (int) env('AGENT_PROMPT_MAX_CHARS', 2000),
+        'dictation_minutes_per_month' => (int) env('AGENT_DICTATION_MINUTES_PER_MONTH', 120), // per workspace
+    ],
+
+    'dictation' => [
+        'enabled' => (bool) env('AGENT_DICTATION_ENABLED', false),
+        'per_minute' => (int) env('AGENT_DICTATION_PER_MINUTE', 20),   // recordings per person
+        'ffmpeg' => env('AGENT_DICTATION_FFMPEG', '/usr/bin/ffmpeg'),
+        'max_seconds' => (int) env('AGENT_DICTATION_MAX_SECONDS', 120),
     ],
 
     // The database connection of the agent_limits table. null = the default connection. Database-per-tenant apps

@@ -23,11 +23,12 @@ class AgentTokens
     /**
      * The tools the signed-in person may run right now, as a picker shows them: name => [title, description,
      * read-only]. A token can only be limited to tools the role allows; the role is checked again on every call,
-     * so a later role change still wins.
+     * so a later role change still wins. With $whateverTheRole every tool of the server is listed (for the
+     * operator's screen).
      *
      * @return array<string, array{title: string, description: string, readOnly: bool}>
      */
-    public static function availableTools(): array
+    public static function availableTools(bool $whateverTheRole = false): array
     {
         $tools = [];
 
@@ -35,7 +36,7 @@ class AgentTokens
             /** @var Tool $tool */
             $tool = app($class);
 
-            if (! $tool->eligibleForRegistration()) {
+            if (! $whateverTheRole && ! $tool->eligibleForRegistration()) {
                 continue;
             }
 

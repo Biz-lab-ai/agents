@@ -4,6 +4,7 @@ namespace Packstub\Agents\Support;
 
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Models\AgentTurn;
@@ -84,6 +85,25 @@ class AgentBudget
     public static function tokensThisMonth(int|string|null $userId = null): int
     {
         return self::tokensSince(now()->startOfMonth(), $userId);
+    }
+
+    /** The reason a new dictation may not be taken this month, or null: every accepted recording of the workspace counts, whatever its status. */
+    public static function dictationRefusal(): ?string
+    {
+        if (! ($limit = collect(AgentLimits::effective())->get('dictation_minutes_per_month'))) {
+            return null;
+        }
+
+        $seconds = DB::table('agent_dictations')
+            ->where('tenant', (string) (Agents::tenant()?->getKey() ?? ''))
+            ->where('created_at', '>=', now()->startOfMonth())
+            ->sum('seconds');
+
+        if ($seconds >= $limit * 60) {
+            return __('The voice input limit for this month is used up.');
+        }
+
+        return null;
     }
 
     /** All token kinds the provider reported, for the workspace or for one of its users; a turn that failed half-way counts what it used. */

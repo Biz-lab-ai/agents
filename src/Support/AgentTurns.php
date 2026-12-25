@@ -664,6 +664,12 @@ class AgentTurns
         return 'Not decided: the person asked something else instead of approving or rejecting this, so it did not run. Answer the new question; propose it again only if they ask for it.';
     }
 
+    /** What the model reads in place of an approved proposal's result when the owner has since switched that action off for the provider that proposed it. */
+    public static function notPermittedResult(): string
+    {
+        return 'The owner does not allow this assistant model to do that, so it did not run. Do not retry it; tell the person in one sentence that this action is switched off for this model.';
+    }
+
     public static function jobTimeout(): int
     {
         return max(30, (int) config('packstub-agents.chat.job_timeout', 600));

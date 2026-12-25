@@ -35,7 +35,7 @@ function conversationWith(object $user, array $rows, string $title = 'Renames'):
         usleep(1100);
         ConversationMessage::query()->create(legacyRow($row + [
             'id' => (string) Str::uuid7(), 'created_at' => $at = $at->addMinute(), 'conversation_id' => $conversation->id, 'participant_type' => $user->getMorphClass(), 'participant_id' => $user->id,
-            'agent' => WidgetAgent::class, 'role' => 'assistant', 'content' => '', 'attachments' => [], 'meta' => [], 'usage' => [],
+            'agent' => WidgetAgent::class, 'role' => 'assistant', 'content' => '', 'attachments' => [], 'meta' => ['provider' => 'anthropic'], 'usage' => [],
         ]));
     }
 

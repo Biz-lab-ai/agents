@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Laravel\Ai\AiManager;
 use Laravel\Ai\Embeddings;
 use Laravel\Ai\PendingStep;
 use Laravel\Ai\Responses\Data\ToolCall;
@@ -525,12 +526,15 @@ it('puts the platform key back for a workspace without its own, so a long-lived 
         return $current->is($acme) ? new WorkspaceCredentials('anthropic', 'sk-acme') : null;
     });
 
-    AgentModels::resolve();
-    expect(config('ai.providers.anthropic.key'))->toBe('sk-acme');
+    // The workspace key runs on a provider of its own and never enters config.
+    $provider = AgentModels::resolve()['provider'];
+    expect($provider)->toBe('anthropic-workspace')
+        ->and(app(AiManager::class)->textProvider($provider)->providerCredentials()['key'])->toBe('sk-acme')
+        ->and(config('ai.providers.anthropic.key'))->toBe('sk-test');
 
     $current = $globex;
-    AgentModels::resolve();
-    expect(config('ai.providers.anthropic.key'))->toBe('sk-test');
+    expect(AgentModels::resolve()['provider'])->toBe('anthropic')
+        ->and(config('ai.providers.anthropic.key'))->toBe('sk-test');
 });
 
 it('puts the platform key back on a failover provider too, after a workspace that ran it on its own key', function () {
@@ -549,14 +553,16 @@ it('puts the platform key back on a failover provider too, after a workspace tha
 
     // Acme runs OpenAI on its own key.
     config(['packstub-agents.provider' => 'openai']);
-    AgentModels::resolve();
-    expect(config('ai.providers.openai.key'))->toBe('sk-acme-openai');
+    $provider = AgentModels::resolve()['provider'];
+    expect($provider)->toBe('openai-workspace')
+        ->and(app(AiManager::class)->textProvider($provider)->providerCredentials()['key'])->toBe('sk-acme-openai')
+        ->and(config('ai.providers.openai.key'))->toBe('sk-platform-openai');
 
     // Globex has no key of its own and runs Anthropic, with OpenAI as its failover: both on the platform keys.
     config(['packstub-agents.provider' => 'anthropic']);
     $current = $globex;
-    AgentModels::resolve();
-    expect(config('ai.providers.openai.key'))->toBe('sk-platform-openai')
+    expect(AgentModels::resolve()['providers'])->toHaveKeys(['anthropic', 'openai'])->toHaveCount(2)
+        ->and(config('ai.providers.openai.key'))->toBe('sk-platform-openai')
         ->and(config('ai.providers.anthropic.key'))->toBe('sk-test');
 });
 

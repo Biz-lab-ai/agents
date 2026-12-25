@@ -46,6 +46,12 @@ class AgentToolLog
         $this->turn = $turn;
     }
 
+    /** The turn running in this process, if any. */
+    public function turn(): ?AgentTurn
+    {
+        return $this->turn;
+    }
+
     /**
      * Run a call of an agent turn under its provider id, so AgentTool::handle() finds the row the model's call made.
      *
@@ -254,7 +260,7 @@ class AgentToolLog
 
     protected static function since(float $startedAt): int
     {
-        return (int) round((microtime(true) - $startedAt) * 1000);
+        return max(0, (int) round((microtime(true) - $startedAt) * 1000)); // the wall clock may step back
     }
 
     /**

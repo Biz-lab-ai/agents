@@ -2,10 +2,22 @@
 
 namespace Packstub\Agents;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Contracts\Events\Dispatcher;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Route;
+use Laravel\Ai\AiManager;
 use Laravel\Ai\Contracts\ConversationStore;
+use Laravel\Ai\Events\AgentFailedOver;
+use Laravel\Ai\Events\AgentPrompted;
+use Laravel\Ai\Events\ProviderFailedOver;
+use Laravel\Ai\Events\StartingStep;
+use Laravel\Ai\Providers\XaiProvider;
 use Laravel\Mcp\Facades\Mcp;
+use Packstub\Agents\Ai\Gateway\StatelessXaiGateway;
 use Packstub\Agents\Chat\ChatAssets;
 use Packstub\Agents\Chat\ChatHost;
 use Packstub\Agents\Chat\ChatParts;
@@ -22,8 +34,11 @@ use Packstub\Agents\Contracts\DecisionClassifier;
 use Packstub\Agents\Http\Controllers\EmailInboundController;
 use Packstub\Agents\Http\Middleware\AcceptJson;
 use Packstub\Agents\Http\Middleware\AuthenticateEmailWebhook;
+use Packstub\Agents\Listeners\EnforceProviderPolicy;
+use Packstub\Agents\Listeners\LogProviderFailover;
 use Packstub\Agents\Support\AgentConversationStore;
 use Packstub\Agents\Support\AgentRedactor;
+use Packstub\Agents\Support\AgentSideCalls;
 use Packstub\Agents\Support\AgentToolLog;
 use Packstub\Agents\Support\Context\LaravelContext;
 use Packstub\Agents\Support\Decisions\AgentDecisionClassifier;
@@ -110,6 +125,22 @@ class AgentsServiceProvider extends PackageServiceProvider
         // The chat records a question before the provider answers it (see AgentConversationStore).
         $this->app->singleton(ConversationStore::class, fn (): AgentConversationStore => new AgentConversationStore(config('ai.conversations.connection')));
         $this->app->alias(ConversationStore::class, AgentConversationStore::class);
+
+        // xAI keeps nothing of ours: a stateless gateway replaces previous_response_id with the replayed output.
+        $this->app->make(AiManager::class)->extend('xai', fn ($app, array $config): XaiProvider => (new XaiProvider($config, $app->make(Dispatcher::class)))
+            ->useTextGateway(new StatelessXaiGateway($app->make(Dispatcher::class))));
+
+        // The last check before every step of an assistant agent: the receiver and the key must pass the provider policy.
+        Event::listen(StartingStep::class, EnforceProviderPolicy::class);
+
+        // A side call of a turn is counted from the SDK's event for non-streamed prompts.
+        Event::listen(AgentPrompted::class, AgentSideCalls::onPrompted(...));
+
+        // AgentFailedOver extends ProviderFailedOver, and the dispatcher does not call a parent class's listeners.
+        Event::listen([AgentFailedOver::class, ProviderFailedOver::class], LogProviderFailover::class);
+
+        RateLimiter::for('packstub-agents-dictation', fn (Request $request): Limit => Limit::perMinute((int) config('packstub-agents.dictation.per_minute', 20))
+            ->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip())));
 
         $this->loadJsonTranslationsFrom(__DIR__.'/../resources/lang');
 

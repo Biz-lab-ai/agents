@@ -93,6 +93,9 @@
             x-bind:aria-expanded="picker.open"
         ></textarea>
         <div class="fi-agent-composer-actions">
+            @if (config('packstub-agents.dictation.enabled') && AgentModels::speechToTextChain()['rows'] !== [])
+                @include('packstub-agents-chat::dictation')
+            @endif
             {!! $host->slot('composer.tools') !!}
             @agentsPart('ring')
             @if ($history && $history['meter'])

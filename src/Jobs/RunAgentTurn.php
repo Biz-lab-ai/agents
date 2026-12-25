@@ -20,11 +20,13 @@ use Laravel\Ai\Streaming\Events\TextDelta;
 use Laravel\Ai\Streaming\Events\ToolApprovalRequest;
 use Laravel\Ai\Streaming\Events\ToolCall;
 use Laravel\Ai\Streaming\Events\ToolResult;
+use Packstub\Agents\Ai\Middleware\ProviderAllowedTools;
 use Packstub\Agents\Ai\Side\ClassifierAgent;
 use Packstub\Agents\Ai\Side\TitleAgent;
 use Packstub\Agents\Events\ProposalDecided;
 use Packstub\Agents\Events\ToolCalled;
 use Packstub\Agents\Events\TurnStarted;
+use Packstub\Agents\Exceptions\AgentProviderFailure;
 use Packstub\Agents\Exceptions\TurnRefused;
 use Packstub\Agents\Exceptions\WorkspaceAccessDenied;
 use Packstub\Agents\Facades\Agents;
@@ -188,9 +190,18 @@ class RunAgentTurn implements ShouldQueue
         // An approval with corrected arguments (an approval form) runs the tool with those; laravel/ai writes them to
         // the stored call, so the model reads back what ran. The tool log keeps what was proposed as well.
         $edits = $turn->edits();
+        // A person's approval does not overrule the owner: laravel/ai runs an approved call before the first step's
+        // middleware, so the provider that proposed it is checked here, at the moment the decision is turned into a Decision.
+        $pending = $turn->decisions() !== null ? $store->pendingCalls($turn->conversation_id, $user) : [];
+        $notPermitted = collect($turn->decisions() ?? [])
+            ->filter(fn (bool $approve, int|string $callId) => $approve
+                && ! in_array((string) $callId, $superseded, true)
+                && ! ProviderAllowedTools::permits($pending[(string) $callId]['provider'] ?? null, (string) ($pending[(string) $callId]['name'] ?? '')))
+            ->keys()->map(fn (int|string $callId) => (string) $callId)->all();
         $input = $turn->prompt() ?? Decisions::from(collect($turn->decisions() ?? [])->map(
             fn (bool $approve, int|string $callId) => match (true) {
                 in_array((string) $callId, $superseded, true) => Decision::reject(AgentTurns::supersededResult()),
+                in_array((string) $callId, $notPermitted, true) => Decision::reject(AgentTurns::notPermittedResult()),
                 $approve && is_array($edits[(string) $callId] ?? null) => Decision::edit($edits[(string) $callId]),
                 $approve => Decision::approve(),
                 default => Decision::reject(AgentTurns::rejectionResult()),
@@ -215,7 +226,6 @@ class RunAgentTurn implements ShouldQueue
                 return;
             }
 
-            $pending = $store->pendingCalls($turn->conversation_id, $user);
             $log = app(AgentToolLog::class);
 
             foreach ($turn->decisions() as $callId => $approved) {
@@ -224,6 +234,13 @@ class RunAgentTurn implements ShouldQueue
 
                 if (in_array($callId, $superseded, true)) {
                     $log->decided($turn, $callId, $name, $arguments, 'superseded');
+
+                    continue;
+                }
+
+                if (in_array($callId, $notPermitted, true)) {
+                    $log->decided($turn, $callId, $name, $arguments, 'not_permitted');
+                    ProposalDecided::dispatch($turn, $callId, $name, $arguments, false, null);
 
                     continue;
                 }
@@ -258,7 +275,7 @@ class RunAgentTurn implements ShouldQueue
                 'model_name' => $answered['model'] ?? $resolved['model'] ?? null,
                 'usage' => $usage->toArray(),
                 'tool_calls' => $tools,
-                'duration_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                'duration_ms' => max(0, (int) round((microtime(true) - $startedAt) * 1000)),
                 'finish_reason' => $reason,
             ];
         };
@@ -387,9 +404,9 @@ class RunAgentTurn implements ShouldQueue
         } catch (Throwable $e) {
             // A refusal by a middleware (a budget spent, a guard) is the turn's outcome, not an error to report.
             if (! $e instanceof TurnRefused) {
-                report($e);
+                report(AgentProviderFailure::from($e));
             }
-            $turns->finish($turn, AgentTurn::FAILED, $e->getMessage(), text: $redactor->redact($buffer), metrics: $measure($e instanceof TurnRefused ? 'refused' : 'failed'));
+            $turns->finish($turn, AgentTurn::FAILED, $e instanceof TurnRefused ? $e->getMessage() : AgentProviderFailure::from($e)->getMessage(), text: $redactor->redact($buffer), metrics: $measure($e instanceof TurnRefused ? 'refused' : 'failed'));
         } finally {
             // The store is a request-scoped singleton and must not carry a turn's state into the next one.
             $store->answering(null);
