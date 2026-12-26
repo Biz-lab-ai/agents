@@ -19,6 +19,8 @@ use Packstub\Agents\Events\TurnStarted;
 use Packstub\Agents\Facades\Agents;
 use Packstub\Agents\Models\AgentAnswerVersion;
 use Packstub\Agents\Models\AgentMessageFeedback;
+use Packstub\Agents\Models\AgentModel;
+use Packstub\Agents\Models\AgentProvider;
 use Packstub\Agents\Models\AgentTurn;
 use Packstub\Agents\Support\AgentAttachments;
 use Packstub\Agents\Support\AgentChat;
@@ -260,6 +262,18 @@ it('prices a turn from the model\'s price list and sums the cost of a chat', fun
 
     expect((float) $turn->cost)->toBe(2.0)
         ->and($chat->history()['turns']['cost'])->toBe(2.0);
+});
+
+it('prices the dated name of a catalog model, and only that', function () {
+    $provider = AgentProvider::query()->create(['name' => 'Main', 'driver' => 'anthropic', 'key' => 'k', 'enabled' => true]);
+    $row = fn (string $picker, string $model, float $in) => AgentModel::query()->create(['provider_id' => $provider->id, 'picker' => $picker, 'model' => $model, 'kind' => 'text', 'enabled' => true, 'price_input' => $in, 'price_output' => 5]);
+    $row('fast', 'test-small-4-5', 1);
+    $row('auto', 'test-small-4-5-20260101', 2);
+
+    expect(AgentPricing::for('test-small-4-5-20251001')['in'] ?? null)->toBe(1.0)
+        ->and(AgentPricing::for('test-small-4-5-2025-10-01')['in'] ?? null)->toBe(1.0)
+        ->and(AgentPricing::for('test-small-4-5-20260101')['in'] ?? null)->toBe(2.0) // the exact name wins
+        ->and(AgentPricing::for('test-small-4-5-pro'))->toBeNull();
 });
 
 it('streams the turn state as server-sent events and ends once nothing runs', function () {

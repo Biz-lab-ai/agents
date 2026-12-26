@@ -13,6 +13,7 @@ Choose which actions each provider's model may take.
 - A history that calls an action the provider may no longer take is sent to that provider as text, up to the end of the last such exchange: each earlier call becomes a line `[Earlier action name(arguments)]` in its answer and each result a line in a message of the person; what follows goes as it came. Only what is sent changes: the stored conversation keeps every call
 - The providers screen (filament-agents) lets the operator choose which actions each provider's model may take: all, none, or the ticked ones
 - The duration of a turn and of a tool call is never below zero: the wall clock may step back, and an unsigned `duration_ms` refused the row
+- A side call is priced when the provider answers with the dated name of a catalog model (`claude-haiku-4-5-20251001` for `claude-haiku-4-5`)
 - **Upgrading:** run `php artisan migrate` (adds `tools` to `agent_providers`)
 
 ## 1.15.0 — 2026-11-25

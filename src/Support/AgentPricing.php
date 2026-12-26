@@ -14,7 +14,7 @@ use Packstub\Agents\Models\AgentModel;
 class AgentPricing
 {
     /**
-     * The price list entry for a model: exact name first, then the longest prefix that matches.
+     * The price of a model: the catalog by its name, then by the name without a date, then config: exact name, longest prefix.
      *
      * @return array{in?: float, out?: float, cache_read?: float, cache_write?: float}|null
      */
@@ -24,21 +24,24 @@ class AgentPricing
             return null;
         }
 
-        $row = AgentModel::where('model', $model)
-            ->where('enabled', true)
-            ->whereNotNull('price_input')
-            ->whereNotNull('price_output')
-            ->orderBy('sort')
-            ->orderBy('id')
-            ->first();
+        // A provider may answer with the dated name of a catalog model ("claude-haiku-4-5-20251001").
+        foreach (array_unique([$model, (string) preg_replace('/-(\d{8}|\d{4}-\d{2}-\d{2})$/', '', $model)]) as $name) {
+            $row = AgentModel::where('model', $name)
+                ->where('enabled', true)
+                ->whereNotNull('price_input')
+                ->whereNotNull('price_output')
+                ->orderBy('sort')
+                ->orderBy('id')
+                ->first();
 
-        if ($row !== null) {
-            return [
-                'in' => (float) $row->price_input,
-                'out' => (float) $row->price_output,
-                'cache_read' => (float) $row->price_cache_read,
-                'cache_write' => (float) $row->price_cache_write,
-            ];
+            if ($row !== null) {
+                return [
+                    'in' => (float) $row->price_input,
+                    'out' => (float) $row->price_output,
+                    'cache_read' => (float) $row->price_cache_read,
+                    'cache_write' => (float) $row->price_cache_write,
+                ];
+            }
         }
 
         $prices = (array) config('packstub-agents.pricing.models', []);
